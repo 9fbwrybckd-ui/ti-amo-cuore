@@ -1,0 +1,1328 @@
+<!DOCTYPE html>
+<html lang="th">
+<!--
+Basado en https://github.com/boss2912/bouquet-heart
+
+MIT License
+
+Copyright (c) 2026 boss2912
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+Concept and visual idea: @dwcminh.ascii (ASCII bouquet) and irem @buildmeri
+(multilingual "I love you" heart) on Instagram. See README.md for links.
+-->
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>&hearts;</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+/* แผงโค้ดสีๆ (ไม่มีกรอบหน้าต่าง) */
+#code {
+  position: fixed; box-sizing: border-box; overflow: hidden;
+  padding: 30px 14px 10px; background: rgba(0, 0, 0, .55);
+  font: 12px/1.5 Consolas, "Courier New", monospace; color: #abb2bf; white-space: pre;
+}
+#code.bottom { border-top: 1px solid #14181f; }
+#code.side   { border-right: 1px solid #14181f; }
+#bar {
+  position: absolute; left: 0; right: 0; top: 0; height: 22px; padding: 0 14px;
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11px; color: #5c6370; background: #07090c; border-bottom: 1px solid #14181f;
+}
+#bar b { color: #e06c75; font-weight: normal; }
+#lines { height: 100%; overflow: hidden; }
+.ln { color: #3b4252; display: inline-block; width: 2.6em; text-align: right; margin-right: 1.1em; }
+.k { color: #c678dd; }               /* keyword  */
+.s { color: #98c379; }               /* string   */
+.n { color: #d19a66; }               /* number   */
+.c { color: #5c6370; font-style: italic; } /* comment */
+.f { color: #61afef; }               /* function */
+.b { color: #56b6c2; }               /* builtin  */
+.o { color: #e06c75; }               /* operator */
+.p { color: #e5c07b; }               /* bracket  */
+.cur { display: inline-block; width: .55em; height: 1.1em; background: #61afef;
+       vertical-align: text-bottom; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="code"><div id="bar"><span id="file">flower_bouquet.py</span><span><b>&#9679;</b> running &middot; <span id="fps">30</span> fps</span></div><div id="lines"></div></div>
+
+<!--
+  ลำดับสำคัญ: ไฟล์หลังใช้ของที่ไฟล์ก่อนประกาศไว้
+  (ใช้ <script> ธรรมดาแทน ES module เพื่อให้ดับเบิลคลิกเปิดไฟล์ได้ทันทีโดยไม่ต้องมีเซิร์ฟเวอร์)
+-->
+<script>
+/* ค่าที่ปรับได้ทั้งหมด — อยากเปลี่ยนจังหวะ สี หรือความเร็ว แก้ที่ไฟล์นี้ไฟล์เดียว */
+'use strict';
+
+/* ---------- ไทม์ไลน์ (วินาที) ---------- */
+const BUILD_END  = 22.2;                    // ช่อดอกไม้ประกอบเสร็จ (รวมห่อกระดาษ ผูกโบว์ แขวนป้าย)
+const HOLD       = 3;                       // ค้างไว้ 3 วิ
+const DISSOLVE   = 3.5;                     // ค่อยๆ หายไป
+const HOLD_END   = BUILD_END + HOLD;
+const DIS_END    = HOLD_END + DISSOLVE;
+const HEART_START = DIS_END + 0.6;          // เริ่มวาดหัวใจ
+const HEART_EDGE  = 7.0;                    // เวลาวาดเส้นขอบ (ช้าลง ไม่ให้ดูรีบ)
+const HEART_FILL  = 8.0;                    // เวลาเติมข้างใน
+const HEART_DONE  = HEART_START + HEART_EDGE + HEART_FILL + 1.4;
+const WRITE_TIME  = 1.2;
+const WRAP_START  = 14.6;                   // เริ่มห่อกระดาษ (หลังดอกบานครบทุกดอกแล้ว)
+const SUPERSAMPLE = 2;                      // วาดภาพละเอียดขึ้น 2 เท่าแล้วเฉลี่ยลง -> ขอบเลื่อนนุ่ม ไม่กระโดดทีละช่อง
+const TAG_TEXT    = 'i love you';           // ข้อความบนป้ายห้อย (เขียนแนวตั้ง ทีละตัวลงมา)
+const SMOOTH_TAU  = 0.12;                   // ผสมสีข้ามเฟรม (วินาที) ยิ่งมากยิ่งนุ่มแต่ยิ่งหน่วง                    // ตัวอักษรแต่ละตัว ใช้เวลาเท่านี้ค่อยๆ "ถูกเขียน" จนชัด
+
+/* ตัวอักษรไล่จากบาง -> หนา (ใช้แทนความสว่างของแต่ละจุด)
+   ชุด ASCII art คลาสสิก ผสมสัญลักษณ์ ตัวเลข ตัวอักษร ให้ดูเป็น "โค้ด" แบบในคลิปต้นฉบับ
+   (ชุด 70 ตัวยาวเกินจนเรียงเป็นคำมั่วๆ ส่วน .:-=+*#%@ ดูเป็นดอกจันเกินไป) */
+const RAMP = ".,:;irsXA253hMHGS#9B&@";
+const GLITCH = "01<>/\\{}[]#$%&*+=?アイウエオカキクケコサシスセソ";
+
+/* ---------- ช่อดอกไม้ ---------- */
+const PAL = {
+  // โทนหม่นแบบช่อดอกไม้จริง: ไวน์ เบอร์กันดี ชมพูกุหลาบแห้ง งาช้าง แอปริคอต แชมเปญ ม่วงหม่น
+  red: [175, 45, 62], deep: [125, 25, 45], pink: [205, 115, 135], blush: [225, 170, 175],
+  cream: [230, 215, 190], peach: [220, 150, 115], yellow: [215, 185, 120],
+  lilac: [165, 130, 185], coral: [200, 100, 90]
+};
+// กลุ่มสี: โผล่ทีละกลุ่ม ห่างกัน GROUP_GAP วินาที (ดอกในกลุ่มเดียวกันโผล่พร้อมกัน)
+const GROUPS = [
+  [PAL.red, PAL.deep],          // กลุ่ม 1 แดง
+  [PAL.pink, PAL.blush],        // กลุ่ม 2 ชมพู
+  [PAL.cream],                  // กลุ่ม 3 ครีม/ขาว
+  [PAL.peach, PAL.coral, PAL.yellow], // กลุ่ม 4 ส้ม/เหลือง
+  [PAL.lilac]                   // กลุ่ม 5 ม่วง
+];
+const GROUP_START = 2.0;        // กลุ่มแรกเริ่มโผล่ (วินาที)
+const GROUP_GAP   = 1.6;        // ระยะห่างระหว่างกลุ่ม
+const DRAW_TIME   = 3.0;        // เวลาที่ใช้ "วาด" ดอกจากกลางดอกออกไปจนครบ (ไม่เด้ง ไม่ลอย)
+const ORDER = [0, 1, 3, 2, 4, 0, 1, 3, 4, 2];   // ใช้กระจายสีไปทั่วช่อ ไม่ให้สีเดียวกระจุกที่เดียว
+const PETAL_WAVES = [[11, 14], [14, 17.5], [17.5, 23]];   // ช่วงเวลาของกลีบร่วง 3 รอบ (วินาที)
+
+/* ---------- หัวใจ ---------- */
+const MIN_FS = 8;                                  // ตัวอักษรในหัวใจห้ามเล็กกว่านี้ (เล็กกว่านี้อ่านไม่ออกบนมือถือ)
+const TYPE_TIME = 1.2;
+const DROP_EVERY = 3.2;
+</script>
+<script>
+/* ฟังก์ชันช่วยเล็กๆ ที่ใช้ทั้งโปรเจกต์: สุ่มแบบกำหนด seed, clamp, การไล่ค่าแบบนุ่ม, แปลงสี */
+'use strict';
+
+/* =====================================================================
+   ตัวช่วยเล็กๆ
+   ===================================================================== */
+// สุ่มแบบกำหนด seed ได้ — ทำให้ช่อดอกไม้หน้าตาเหมือนเดิมทุกครั้งที่เปิด
+function seeded(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const clamp  = (v, a, b) => v < a ? a : v > b ? b : v;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const col = (c, k) => `rgb(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0})`;
+function shuffle(arr, rnd) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+</script>
+<script>
+/* วลี "ฉันรักเธอ" ภาษาต่างๆ ที่ใช้สร้างหัวใจ (เพิ่ม/ลบได้ ห้ามซ้ำ) */
+'use strict';
+
+// "ฉันรักเธอ" หลายภาษา — ใช้คำละครั้งเดียว ไม่ซ้ำในหัวใจ
+const LOVE = [
+  "I love you", "ฉันรักเธอ", "Je t'aime", "Te amo", "Ego te amo", "Ti amo", "Ich liebe dich", "Eu te amo",
+  "Ik hou van jou", "Jag älskar dig", "Jeg elsker deg", "Jeg elsker dig", "Minä rakastan sinua",
+  "Ég elska þig", "Eg elski teg", "Seni seviyorum", "Я тебя люблю", "Я тебе кохаю", "Я цябе кахаю",
+  "Kocham cię", "Miluji tě", "Ľúbim ťa", "Szeretlek", "Te iubesc", "Volim te", "Ljubim te",
+  "Обичам те", "Те сакам", "Σ'αγαπώ", "Të dua", "Aš tave myliu", "Es tevi mīlu", "Ma armastan sind",
+  "Tá grá agam duit", "Rwy'n dy garu di", "Tha gaol agam ort", "Maite zaitut", "T'estimo", "Quérote",
+  "Inħobbok", "Ech hunn dech gär", "Ik hâld fan dy", "Da garout a ran", "Mi amas vin",
+  "愛してる", "사랑해", "我爱你", "我鍾意你", "Anh yêu em", "Aku cinta kamu", "Saya cintakan awak",
+  "Mahal kita", "Gihigugma tika", "Aku tresna marang kowe", "Abdi bogoh ka anjeun",
+  "ខ្ញុំស្រលាញ់អ្នក", "ຂ້ອຍຮັກເຈົ້າ", "ချစ်တယ်", "Kuv hlub koj",
+  "मैं तुमसे प्यार करता हूँ", "मी तुझ्यावर प्रेम करतो", "म तिमीलाई माया गर्छु", "আমি তোমাকে ভালোবাসি",
+  "ਮੈਂ ਤੈਨੂੰ ਪਿਆਰ ਕਰਦਾ ਹਾਂ", "હું તને પ્રેમ કરું છું", "நான் உன்னை காதலிக்கிறேன்", "నేను నిన్ను ప్రేమిస్తున్నాను",
+  "ನಾನು ನಿನ್ನನ್ನು ಪ್ರೀತಿಸುತ್ತೇನೆ", "ഞാൻ നിന്നെ സ്നേഹിക്കുന്നു", "මම ඔයාට ආදරෙයි",
+  "میں تم سے محبت کرتا ہوں", "أحبك", "دوستت دارم", "زه تا سره مینه لرم", "אני אוהב אותך", "איך האָב דיך ליב",
+  "Ez ji te hez dikim", "Mən səni sevirəm", "Men seni sevaman", "Мен сені сүйемін", "Мен сени сүйөм",
+  "Men seni söýýärin", "Ман туро дӯст медорам", "Мин сине яратам", "Би чамд хайртай",
+  "მიყვარხარ", "Ես քեզ սիրում եմ",
+  "Nakupenda", "Ngiyakuthanda", "Ndiyakuthanda", "Ek is lief vir jou", "እወድሃለሁ", "Mo nifẹ rẹ",
+  "Ina son ki", "A hụrụ m gị n'anya", "Waan ku jeclahay", "Tiako ianao", "Ndinokuda", "Ndagukunda",
+  "Nalingi yo", "Dama la nob", "Kea u rata", "Ke a go rata", "Ndimakukonda", "Sin jaalladha",
+  "Mwen renmen ou", "Munakuyki", "Aloha au iā ʻoe", "Aroha ahau ki a koe", "Ou te alofa ia te oe", "Ofa atu",
+  "Мин һине яратам", "মই তোমাক ভাল পাওঁ", "ମୁଁ ତୁମକୁ ଭଲ ପାଏ", "Mi stima bo", "Rohayhu",
+  "Asavakkit", "Nkwagala", "مان توکي پيار ڪريان ٿو", "Ti tengu caru"
+];
+</script>
+<script>
+/* ข้อความโค้ด Python ที่พิมพ์โชว์ในแผงโค้ด (เป็นแค่การแสดงผล ไม่ได้รันจริง) */
+'use strict';
+
+const BOUQUET_SRC = `import numpy as np
+from math import sin, cos, pi
+
+W, H = 120, 72
+RAMP = " .:-=+*#%@"
+ROSE  = (220, 30, 50)
+CREAM = (235, 228, 215)
+LEAF  = (40, 130, 70)
+PALETTE = ["red", "pink", "deep", "blush", "cream", "peach",
+           "lilac", "coral", "yellow"]
+
+def rotate_y(p, theta):
+    x, y, z = p
+    return (x * cos(theta) + z * sin(theta), y,
+            -x * sin(theta) + z * cos(theta))
+
+def dome(n, radius=1.0):
+    # fibonacci points on a spherical cap
+    golden = pi * (3 - 5 ** 0.5)
+    for i in range(n):
+        z = 1 - (i / (n - 1)) * 0.82
+        r = (1 - z * z) ** 0.5
+        yield (cos(golden * i) * r, sin(golden * i) * r * 0.9, z)
+
+def draw_rose(buf, cx, cy, r, color, depth, bloom):
+    # bud first, then three rings of petals unfurl: inner -> middle -> outer
+    for n, dist, start, end in [(7, 0.52, 0.45, 1.0), (5, 0.32, 0.2, 0.8), (4, 0.15, 0.0, 0.55)]:
+        k = ease_out((bloom - start) / (end - start))
+        for j in range(n):
+            a = j * 2 * pi / n
+            petal(buf, cx + cos(a) * r * dist * k, cy + sin(a) * r * dist * k, r * 0.4 * k)
+    bud(buf, cx, cy, r * 0.2, spiral_turns=2)
+
+def to_ascii(buf):
+    out = []
+    for row in buf:
+        line = ""
+        for (r, g, b, a) in row:
+            lum = (0.3 * r + 0.59 * g + 0.11 * b) / 255
+            line += RAMP[int(lum * (len(RAMP) - 1))] if a else " "
+        out.append(line)
+    return out
+
+GROUPS = ["red", "pink", "cream", "peach", "lilac"]   # one color group every 2 s
+
+def bouquet(t):
+    buf = np.zeros((H, W, 4))
+    theta = 0.3 * sin(t * 0.35) * max(0, 1 - t / 17)
+    grow_cut_stems(buf, n=11, length=smooth(1.0, 2.6, t))   # stems come first
+    for i, p in enumerate(dome(25)):
+        g = group_of(i)
+        t0 = 2.0 + g * 2.0 + jitter(i)          # same group rises together
+        if t < t0:
+            continue
+        rise = ease_out((t - t0) / 2.6)
+        bloom = smooth(t0 + 0.5, t0 + 3.5, t)   # every rose has its own pace
+        x, y, z = rotate_y(p, theta)
+        grow_stem(buf, NECK, (x, y), smooth(t0 - 1, t0 + 0.4, t))
+        draw_rose(buf, x, y + (1 - rise) * 0.55, 0.3 * rise,
+                  color_of(GROUPS[g]), 0.55 + 0.45 * z, bloom)
+    sprinkle_babys_breath(buf, n=90)
+    if t > WRAP_START:                                     # all roses open -> wrap them
+        wrap_paper(buf, side="back", rise=smooth(WRAP_START, WRAP_START + 3, t))
+        wrap_paper(buf, side="front", swing_in=smooth(WRAP_START + 1, WRAP_START + 4, t))
+    tie_ribbon(buf)
+    hang_tag(buf, text="i love you", swing=sin(t * 1.1) * 0.05)
+    drop_petals(buf, n=10)
+    return to_ascii(buf)
+
+FPS = 30
+for frame in range(int(21.5 * FPS)):
+    render(bouquet(frame / FPS))
+
+hold(seconds=3)
+dissolve(bouquet(21.5), seconds=3.5)
+`;
+
+
+const HEART_SRC = `# ---------------- heart.py ----------------
+from math import atan2, exp
+from random import shuffle
+
+LOVE = ["I love you", "Je t'aime", "Te amo", "Ti amo",
+        "Ich liebe dich", "Eu te amo", "Seni seviyorum",
+        "愛してる", "사랑해", "我爱你", "ฉันรักเธอ", "Kocham cię",
+        "Anh yêu em", "Aku cinta kamu", "Jag älskar dig"]
+
+def inside(x, y):
+    # (x^2 + y^2 - 1)^3 - x^2 * y^3 <= 0
+    return (x * x + y * y - 1) ** 3 - x * x * y ** 3 <= 0
+
+def layout(size, font):
+    words, y = [], 1.2
+    while y > -1:
+        x = -1.14
+        while x < 1.14:
+            word = LOVE[len(words) % len(LOVE)]
+            w = font.width(word) / size
+            if inside(x, y) and inside(x + w, y):
+                words.append((word, x, y))
+                x += w + 0.04
+            else:
+                x += 0.02
+        y -= font.height / size
+    return words
+
+def reveal(words):
+    edge = [w for w in words if near_edge(w)]
+    edge.sort(key=lambda w: atan2(w[1], w[2] - 0.25))
+    rest = [w for w in words if w not in edge]
+    shuffle(rest)
+    for word in edge + rest:
+        glitch_in(word, color="#ff2a3c", ms=280)
+
+def ripple(word, t):
+    # a drop falls in the middle every 3.2 s, the wave travels outward slowly
+    d = distance(word, center)
+    wave = sum(exp(-((d - age * SPEED) / WIDTH) ** 2) * exp(-age / 2.6)
+               for age in drops(t, every=3.2))
+    return push_out(word, wave), glow(word, wave)
+
+words = layout(size=600, font=bold(12))
+reveal(words)
+while True:
+    draw(words, effect=ripple, t=now())
+`;
+</script>
+<script>
+/* สร้างฉากช่อดอกไม้: ตำแหน่ง สี เวลาโผล่ของดอก ใบ ยิปโซ กลีบร่วง และกระดาษห่อ */
+'use strict';
+
+/* =====================================================================
+   ฉากช่อดอกไม้ — หน่วยเป็น "รัศมีช่อ" (R = 1), แกน y ชี้ลง, z ชี้เข้าหาคนดู
+   ===================================================================== */
+function buildScene() {
+  const rnd = seeded(7);
+  const flowers = [];
+  const N = 15, golden = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < N; i++) {                // จุดบนโดมแบบ fibonacci -> ดอกกระจายสวย ไม่ซ้อนกัน
+    const u = i / (N - 1), z = 1 - u * 0.85, rr = Math.sqrt(1 - z * z), a = i * golden;
+    const g = i === 0 ? 0 : ORDER[i % ORDER.length];       // ดอกกลางเป็นสีแดงเสมอ
+    const shades = GROUPS[g];
+    const appear = GROUP_START + g * GROUP_GAP + rnd() * 0.5;  // แต่ละดอกในกลุ่มต่างกันเล็กน้อย
+    flowers.push({
+      p: [Math.cos(a) * rr * 1.3, Math.sin(a) * rr * 0.9 - 0.3, z],
+      r: i === 0 ? 0.5 : 0.36 + rnd() * 0.08,       // ดอกน้อยลงแต่ใหญ่ขึ้น -> เห็นกลีบซ้อนชัด
+      c: shades[(rnd() * shades.length) | 0],
+      group: g,
+      t0: appear,                                 // เริ่มลอยขึ้น
+      b0: appear + 0.4 + rnd() * 0.4,             // เริ่มบาน (หลังลอยขึ้นมาได้หน่อย)
+      bloom: 4.0 + rnd() * 0.8,                   // บานช้าๆ ทีละชั้น และช้าเร็วต่างกัน -> ไม่ดูเป็นหุ่นยนต์
+      spin: rnd() * 6.28
+    });
+  }
+  const leaves = [];
+  const greens = [[95, 135, 105], [110, 150, 140], [70, 115, 80]];   // เขียวเสจ/ยูคาลิปตัส
+  for (let k = 0; k < 18; k++) {
+    const a = k / 18 * Math.PI * 2 + (rnd() - 0.5) * 0.3;
+    leaves.push({ p: [Math.cos(a) * 1.35, Math.sin(a) * 0.95 - 0.3, 0.05], len: 0.38 + rnd() * 0.14,
+                  c: greens[k % 3], t0: 3.0 + rnd() * 6 });
+  }
+  const breath = [];                           // ดอกยิปโซ: 28 กระจุก กระจุกละ 4 ดอกเล็กสีขาว
+  for (let k = 0; k < 28; k++) {
+    const rad = Math.sqrt(rnd()), a = rnd() * Math.PI * 2;
+    const ex = Math.cos(a) * rad, ey = Math.sin(a) * rad;
+    const z = Math.sqrt(Math.max(0.02, 1.12 - ex * ex - ey * ey)), t0 = 9 + rnd() * 3.5;
+    for (let j = 0; j < 4; j++) {
+      const ja = j * 1.57 + rnd(), jr = 0.04 + rnd() * 0.03;
+      breath.push({ p: [ex * 1.3 + Math.cos(ja) * jr, ey * 0.95 - 0.3 + Math.sin(ja) * jr, z + 0.01],
+                    r: 0.03 + rnd() * 0.02, t0: t0 + j * 0.25 });
+    }
+  }
+  const petals = [];                           // กลีบที่ร่วงลงมา: 3 รอบ แต่ละกลีบเริ่มร่วงเวลาสุ่มในช่วงของรอบนั้น
+  const fall = [PAL.red, PAL.pink, PAL.blush, PAL.deep, PAL.cream, PAL.lilac];
+  for (const [from, to] of PETAL_WAVES) {
+    for (let k = 0; k < 6; k++) {
+      const f = flowers[(rnd() * flowers.length) | 0];        // หลุดจากดอกจริงๆ สีเดียวกับดอกนั้น
+      petals.push({ x: f.p[0] + (rnd() - 0.5) * f.r, y: f.p[1] + (rnd() - 0.2) * f.r * 0.6,
+                    t0: from + rnd() * (to - from), speed: 0.16 + rnd() * 0.08, sway: rnd() * 6.28, c: f.c });
+    }
+  }
+  // กระดาษห่อด้านหลัง: 7 แผ่นปลายแหลม บานออกจากคอช่อเป็นรูปพัด
+  const sheets = [];
+  for (let s = 0; s < 7; s++) {
+    const off = s - 3;
+    sheets.push({ off, L: 2.75 - Math.abs(off) * 0.12,
+                  c: s % 2 ? [205, 135, 158] : [212, 186, 168], order: -Math.abs(off) });
+  }
+  sheets.sort((p, q) => p.order - q.order);    // แผ่นริมวาดก่อน แผ่นกลางทับข้างบน
+  return { flowers, leaves, breath, petals, sheets };
+}
+const scene = buildScene();
+</script>
+<script>
+/* จัดหน้าจอ: แบ่งพื้นที่ภาพกับแผงโค้ด คำนวณขนาดตาราง ASCII ใหม่ทุกครั้งที่ขนาดจอเปลี่ยน */
+'use strict';
+
+/* =====================================================================
+   จัดหน้าจอ: พื้นที่ภาพ (art) + แผงโค้ด
+   ===================================================================== */
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let ssNow = SUPERSAMPLE;                               // ความละเอียดที่ใช้จริง (ลดลงเองถ้าเครื่องช้า ดู main.js)
+const off = document.createElement('canvas');          // ผืนวาดละเอียด ssNow เท่า
+const octx = off.getContext('2d');
+const small = document.createElement('canvas');        // ผืนภาพเล็ก: 1 พิกเซล = 1 ตัวอักษร (ย่อจาก off)
+const sctx = small.getContext('2d', { willReadFrequently: true });
+const codeEl = document.getElementById('code');
+const linesEl = document.getElementById('lines');
+
+let W, H, DPR, art, cellW, cellH, cols, rows, gx, gy, ASP, asciiFont, B, thr;
+let stars = [], sparkles = [];
+const heart = { words: [] };
+
+let seen;                                              // เวลาที่แต่ละช่องมีตัวอักษรครั้งแรก (-1 = ยังไม่เคย)
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+
+  if (W > H * 1.15) {                                    // จอแนวนอน: โค้ดอยู่ซ้าย
+    const cw = Math.round(Math.min(W * 0.36, 560));
+    art = { x: cw, y: 0, w: W - cw, h: H };
+    Object.assign(codeEl.style, { left: '0px', top: '0px', width: cw + 'px', height: H + 'px' });
+    codeEl.className = 'side';
+  } else {                                               // จอแนวตั้ง: โค้ดอยู่ล่าง
+    const ah = Math.round(H * (W < 600 ? 0.82 : 0.64));
+    art = { x: 0, y: 0, w: W, h: ah };
+    Object.assign(codeEl.style, { left: '0px', top: ah + 'px', width: W + 'px', height: (H - ah) + 'px' });
+    codeEl.className = 'bottom';
+  }
+  codeEl.style.fontSize = (W < 520 ? 10 : 12) + 'px';
+
+  // ขนาดตัวอักษร ASCII: กว้างสุดราว 140 ตัวต่อแถว
+  const fp = clamp(art.w / (140 * 0.55), 6, 16);
+  asciiFont = `bold ${fp}px Consolas, "Courier New", monospace`;
+  ctx.font = asciiFont;
+  cellW = ctx.measureText('M').width;
+  cellH = fp * 1.02;
+  cols = Math.floor(art.w * 0.96 / cellW);
+  rows = Math.floor(art.h * 0.92 / cellH);
+  gx = art.x + (art.w - cols * cellW) / 2;
+  gy = art.y + (art.h - rows * cellH) / 2;
+  ASP = cellW / cellH;                                   // ช่องตัวอักษรสูงกว่ากว้าง -> ต้องบีบแกน y
+  off.width = cols * ssNow; off.height = rows * ssNow;
+  small.width = cols; small.height = rows;
+  smoothBuf = null;
+
+  const sqH = rows / ASP;                                // ความสูงในหน่วย "ช่องสี่เหลี่ยมจัตุรัส"
+  const R = Math.min(cols / 3.9, sqH / 4.05);              // สูงตั้งแต่ปลายกระดาษ -1.7 ถึงปลายก้าน 2.15
+  B = { R, cx: cols / 2, cy: sqH / 2 - 0.225 * R };
+
+  const r = seeded(99);
+  thr = new Float32Array(cols * rows);                   // ลำดับการหายของแต่ละช่อง (สุ่ม)
+  for (let i = 0; i < thr.length; i++) thr[i] = r();
+  seen = new Float32Array(cols * rows).fill(-1);
+
+  makeStars();
+  layoutHeart();
+}
+</script>
+<script>
+/* ดาวกะพริบพื้นหลัง */
+'use strict';
+
+/* =====================================================================
+   ดาวพื้นหลัง
+   ===================================================================== */
+function makeStars() {
+  const rnd = seeded(3);
+  stars = []; sparkles = [];
+  const n = Math.round(W * H / 4500);
+  for (let i = 0; i < n; i++)
+    stars.push({ x: rnd() * W, y: rnd() * H, s: rnd() * 1.3 + 0.4, ph: rnd() * 6.28, sp: 0.5 + rnd() * 2 });
+  for (let i = 0; i < 14; i++)
+    sparkles.push({ x: rnd() * W, y: rnd() * H, len: 5 + rnd() * 9, ph: rnd() * 6.28, sp: 0.4 + rnd() * 0.9 });
+}
+function drawStars(t) {
+  for (const s of stars) {
+    const a = 0.15 + 0.6 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph));
+    ctx.fillStyle = `rgba(220,230,255,${a.toFixed(3)})`;
+    ctx.fillRect(s.x, s.y, s.s, s.s);
+  }
+  ctx.lineWidth = 1;
+  for (const s of sparkles) {                            // ประกายรูปกากบาท
+    const a = Math.sin(t * s.sp + s.ph);
+    if (a <= 0) continue;
+    const L = s.len * a;
+    ctx.strokeStyle = `rgba(255,255,255,${(a * 0.8).toFixed(3)})`;
+    ctx.beginPath();
+    ctx.moveTo(s.x - L, s.y); ctx.lineTo(s.x + L, s.y);
+    ctx.moveTo(s.x, s.y - L); ctx.lineTo(s.x, s.y + L);
+    ctx.stroke();
+  }
+}
+</script>
+<script>
+/* วาดช่อดอกไม้เป็นภาพสีลงผืนภาพเล็ก (1 พิกเซล = 1 ตัวอักษร) ก่อนแปลงเป็น ASCII */
+'use strict';
+
+/* =====================================================================
+   วาดช่อดอกไม้ลงผืนภาพเล็ก (ยังเป็นสี ไม่ใช่ตัวอักษร)
+   เคล็ดลับ: กลีบสว่าง + ขอบกลีบมืด -> พอแปลงเป็นตัวอักษรแล้วยังเห็นเป็นกลีบๆ
+   ===================================================================== */
+const NECK = 1.05;                                       // ตำแหน่งคอช่อ (จุดที่กระดาษรวบ)
+const STEM = [90, 132, 88];                              // สีก้าน: เขียวเสจหม่น เข้ากับใบ
+const BOTTOM_STEMS = [[90, 132, 88], [105, 145, 98], [75, 115, 80]];
+
+function petal(x, y, rx, ry, a, fill, edge, g = octx) {
+  g.fillStyle = fill;
+  g.beginPath(); g.ellipse(x, y, rx, ry, a, 0, 6.2832); g.fill();
+  g.strokeStyle = edge; g.stroke();
+}
+const easeOut = x => 1 - Math.pow(1 - clamp(x, 0, 1), 3);   // เริ่มเร็วแล้วค่อยๆ ชะลอ ไม่มีเด้ง
+
+// กุหลาบ: ตูมก้นหอยตรงกลาง + กลีบ 5 ชั้น (3 / 4 / 5 / 6 / 7 กลีบ จากในออกนอก)
+// open 0 -> 1: ชั้นในสุดคลี่ก่อน แล้วชั้นถัดไปค่อยๆ ออกมาทีละชั้น
+const LAYERS = [
+  // 4 ชั้น กลีบใหญ่ (ความละเอียดของ ASCII ไม่พอให้เห็นกลีบเล็กๆ 5 ชั้น — ลองแล้วเป็นจุดกระจาย)
+  { n: 4, d: 0.13, rx: 0.30, ry: 0.24, k: 1.12 },
+  { n: 5, d: 0.28, rx: 0.38, ry: 0.29, k: 1.02 },
+  { n: 6, d: 0.44, rx: 0.45, ry: 0.34, k: 0.92 },
+  { n: 7, d: 0.60, rx: 0.50, ry: 0.37, k: 0.82 }
+];
+const layerOpen = (open, i) => easeOut((open - i * 0.2) / 0.4);     // ชั้นที่ i เริ่มคลี่ที่ open = 0.2·i
+function drawRose(x, y, r, c, sh, spin, open, g = octx) {   // g = ผืนที่จะวาดลง
+  if (r <= 0.005) return;
+  // วงมืดรอบดอก: กลายเป็นช่องว่างใน ASCII -> ดอกแยกจากดอกข้างๆ ชัด ไม่กลืนเป็นก้อนเดียว
+  let extent = 0.2;
+  LAYERS.forEach((L, i) => { extent = Math.max(extent, (L.d + L.rx) * layerOpen(open, i)); });
+  g.fillStyle = 'rgb(6,6,6)';
+  g.beginPath(); g.arc(x, y, r * (extent + 0.13), 0, 6.2832); g.fill();
+
+  const edge = 'rgb(4,4,4)';                                  // ขอบกลีบดำสนิท -> เป็นช่องว่างใน ASCII ชัดๆ
+  for (let i = LAYERS.length - 1; i >= 0; i--) {              // วาดชั้นนอกก่อน ชั้นในทับข้างบน
+    const L = LAYERS[i], ro = layerOpen(open, i);
+    if (ro < 0.05) continue;
+    for (let k = 0; k < L.n; k++) {
+      const a = spin + i * 0.55 + k * 2 * Math.PI / L.n;
+      const d = r * L.d * ro, rx = r * L.rx * (0.45 + 0.55 * ro), ry = r * L.ry * (0.45 + 0.55 * ro);
+      const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
+      g.lineWidth = r * 0.07;                                  // ขอบบาง: พอแบ่งกลีบ แต่ไม่กินพื้นที่สีจนเป็นจุดๆ
+      petal(px, py, rx, ry, a, col(c, L.k * sh), edge, g);
+      // ขอบกลีบที่ม้วนออก สีอ่อนกว่า -> เห็นเป็นกลีบกุหลาบซ้อนกัน
+      g.fillStyle = col(c, (L.k + 0.3) * sh);
+      g.beginPath();
+      g.ellipse(px + Math.cos(a) * rx * 0.45, py + Math.sin(a) * rx * 0.45, rx * 0.42, ry * 0.4, a, 0, 6.2832);
+      g.fill();
+    }
+  }
+  // ตูมกลางดอก + เส้นก้นหอย (ตอนยังไม่บานจะเห็นแค่ส่วนนี้)
+  g.fillStyle = col(c, 0.95 * sh);
+  g.beginPath(); g.arc(x, y, r * 0.15, 0, 6.2832); g.fill();
+  g.strokeStyle = edge; g.lineWidth = r * 0.07;
+  g.beginPath();
+  for (let a = 0; a <= 4 * Math.PI; a += 0.3) {
+    const rr = r * 0.15 * (1 - a / (4 * Math.PI));
+    const px = x + Math.cos(a + spin) * rr, py = y + Math.sin(a + spin) * rr;
+    if (a === 0) g.moveTo(px, py); else g.lineTo(px, py);
+  }
+  g.stroke();
+}
+// ดอกที่บานครบแล้วหน้าตาไม่เปลี่ยน -> วาดครั้งเดียวเก็บเป็นรูป แล้วแปะรูปนั้นทุกเฟรม
+// (วัดแล้ว: การวาดกลีบใหม่ทุกเฟรม ~75 ชิ้นต่อดอก x 25 ดอก กินเวลาราว 2 ใน 3 ของทั้งเฟรม)
+function roseSprite(o, r, sh) {
+  const key = `${B.R}|${ASP}|${ssNow}`;                      // ขนาดจอ/ความละเอียดเปลี่ยน = วาดรูปใหม่
+  if (o.sprite && o.sprite.key === key) return o.sprite;
+  const half = r * 1.3;                                      // ครอบวงมืดรอบดอกได้พอดี
+  const sx = B.R * ssNow, sy = B.R * ASP * ssNow;            // พิกเซลต่อ 1 หน่วยรัศมีช่อ
+  const cv = document.createElement('canvas');
+  cv.width = Math.ceil(half * 2 * sx); cv.height = Math.ceil(half * 2 * sy);
+  const g = cv.getContext('2d');
+  g.setTransform(sx, 0, 0, sy, cv.width / 2, cv.height / 2);
+  drawRose(0, 0, r, o.c, sh, o.spin, 1, g);
+  o.sprite = { key, cv, w: cv.width / sx, h: cv.height / sy };
+  return o.sprite;
+}
+function drawLeaf(x, y, ang, len, c, sh) {
+  if (len <= 0.005) return;
+  octx.fillStyle = col(c, 0.9 * sh);
+  octx.beginPath();
+  octx.ellipse(x + Math.cos(ang) * len * 0.45, y + Math.sin(ang) * len * 0.45, len * 0.5, len * 0.2, ang, 0, 6.2832);
+  octx.fill();
+  octx.strokeStyle = col(c, 0.45 * sh); octx.lineWidth = len * 0.06;
+  octx.beginPath(); octx.moveTo(x, y); octx.lineTo(x + Math.cos(ang) * len * 0.9, y + Math.sin(ang) * len * 0.9); octx.stroke();
+}
+function poly(pts) {
+  octx.beginPath(); octx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) octx.lineTo(pts[i][0], pts[i][1]);
+  octx.closePath(); octx.fill();
+}
+function line(x0, y0, x1, y1) { octx.beginPath(); octx.moveTo(x0, y0); octx.lineTo(x1, y1); octx.stroke(); }
+
+// กระดาษหลัง: แต่ละแผ่นเป็นรูปว่าวปลายแหลม เริ่มที่คอช่อ
+function drawBackPaper(alpha, unfold) {
+  octx.globalAlpha = alpha;
+  for (const s of scene.sheets) {
+    const sa = -Math.PI / 2 + s.off * 0.3 * (0.6 + 0.4 * unfold);     // กางออกเล็กน้อยระหว่างยก
+    const L = s.L * (0.1 + 0.9 * unfold);                              // ยกขึ้นจากคอช่อ (ห่อขึ้นมา)
+    const at = (ang, len) => [Math.cos(ang) * len, NECK + Math.sin(ang) * len];
+    const tip = at(sa, L), c1 = at(sa - 0.17, L * 0.9), c2 = at(sa + 0.17, L * 0.9);
+    octx.fillStyle = col(s.c, 0.55);                                  // สว่างพอเห็นสี แต่ยังหรี่กว่าดอก
+    poly([[-0.12, NECK], c1, tip, c2, [0.12, NECK]]);
+    octx.strokeStyle = col(s.c, 0.9); octx.lineWidth = 0.03;          // ขอบกระดาษสว่าง
+    line(c1[0], c1[1], tip[0], tip[1]); line(tip[0], tip[1], c2[0], c2[1]);
+    octx.strokeStyle = col(s.c, 0.3); octx.lineWidth = 0.02;           // รอยพับกลางแผ่น
+    line(0, NECK, tip[0] * 0.92, NECK + (tip[1] - NECK) * 0.92);
+  }
+  octx.globalAlpha = 1;
+}
+// กระดาษหน้า: 2 แผ่นห่อทับโคนดอก ซ้ายครีม ขวาชมพู
+const FLAPS = [
+  { c: [222, 190, 172], pts: [[-1.5, 0.02], [-0.85, 0.38], [0.18, 0.56], [0.13, NECK], [-0.14, NECK]] },
+  { c: [215, 145, 165], pts: [[1.5, 0.0], [0.9, 0.4], [-0.12, 0.64], [-0.13, NECK], [0.14, NECK]] }
+];
+function drawFrontPaper() {
+  for (const f of FLAPS) {
+    octx.fillStyle = col(f.c, 0.64);
+    poly(f.pts);
+    octx.strokeStyle = col(f.c, 0.95); octx.lineWidth = 0.035;          // ขอบบนสว่าง = เห็นทรงกระดาษ
+    octx.beginPath(); octx.moveTo(f.pts[0][0], f.pts[0][1]);
+    octx.lineTo(f.pts[1][0], f.pts[1][1]); octx.lineTo(f.pts[2][0], f.pts[2][1]); octx.stroke();
+    octx.strokeStyle = col(f.c, 0.3); octx.lineWidth = 0.02;           // รอยพับ
+    line(f.pts[1][0], f.pts[1][1], f.pts[4][0] * 0.5, NECK - 0.05);
+  }
+}
+// วาดของใน draw() เฉพาะส่วนที่อยู่ซ้ายของเส้น x = edge (ใช้ทำกระดาษที่กำลังห่อจากซ้ายไปขวา)
+function leftOf(edge, draw) {
+  octx.save();
+  octx.beginPath(); octx.rect(-2.5, -3, edge + 2.5, 6); octx.clip();
+  draw();
+  octx.restore();
+}
+
+// คืนค่า: สีของทุกช่อง + ตัวเลขสำหรับแถบสถานะ
+function renderBouquet(t) {
+  const SS = ssNow;
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.clearRect(0, 0, off.width, off.height);
+  octx.setTransform(B.R * SS, 0, 0, B.R * ASP * SS, B.cx * SS, B.cy * ASP * SS);   // ต่อจากนี้วาดในหน่วยรัศมีช่อ
+
+  // ช่อแกว่งช้าๆ แล้วค่อยๆ หยุดนิ่งตรงหน้าตอนจบ
+  // แกว่งกว้างตอนประกอบ แล้วเหลือแกว่งเบาๆ ไม่หยุดนิ่งสนิท (บอสขอให้ช่อขยับนิดหน่อย)
+  const theta = (0.25 * (1 - smooth(12, BUILD_END, t)) + 0.05) * Math.sin(t * 0.35);
+  const cs = Math.cos(theta), sn = Math.sin(theta);
+
+  // กระดาษหลัง: เริ่มกางหลังดอกกลุ่มแรกขึ้นมาแล้ว (กางช้าๆ 5 วิ)
+  // ก้านใต้คอช่อ 11 ก้าน: งอกเป็นอย่างแรก (ก่อนดอก) แกว่งตามช่อ
+  const stemLen = smooth(1.0, 2.6, t);
+  if (stemLen > 0) {
+    octx.lineCap = 'round'; octx.lineWidth = 0.04;
+    for (let k = 0; k < 11; k++) {
+      const off = (k - 5) / 5;
+      const x0 = off * 0.06, y0 = NECK;
+      const x1 = off * 0.3 + Math.sin(k * 1.7) * 0.02 + theta * 0.25 + Math.sin(t * 0.7 + k) * 0.012;
+      const y1 = y0 + (1.07 + Math.cos(k * 2.3) * 0.06) * stemLen;
+      octx.strokeStyle = col(BOTTOM_STEMS[k % 3], 1);
+      octx.beginPath(); octx.moveTo(x0, y0); octx.lineTo(x1, y1); octx.stroke();
+      if (stemLen > 0.95) {                                       // ปลายตัดสีอ่อน
+        octx.fillStyle = col([160, 185, 140], 1);
+        octx.beginPath(); octx.arc(x1, y1, 0.025, 0, 6.2832); octx.fill();
+      }
+    }
+  }
+
+  // ห่อกระดาษ (หลังดอกบานครบแล้ว): แผ่นหลังโผล่ออกมาทางซ้าย แล้วค่อยๆ ห่อไปทางขวา
+  const wrapBack = smooth(WRAP_START, WRAP_START + 2.5, t);
+  if (wrapBack > 0) leftOf(-2 + 4 * wrapBack, () => drawBackPaper(1, 1));
+
+  // ดอก/ใบ/ยิปโซ: หมุนตามแกนตั้ง แล้วเรียงจากหลังไปหน้า
+  const items = [];
+  let open = 0;
+  for (const o of scene.flowers) {
+    if (t < o.t0 - 1.0) continue;                              // เข้ามาก่อน 1 วิ ให้ก้านงอกขึ้นไปรอ
+    const reveal = smooth(0, DRAW_TIME, t - o.t0);             // วาดออกจากกลางดอกช้าๆ
+    const op = smooth(o.b0, o.b0 + o.bloom, t);                // บานช้าๆ ของใครของมัน
+    if (op >= 1) open++;
+    items.push({ type: 0, o, reveal, op });
+  }
+  for (const o of scene.leaves) if (t >= o.t0) items.push({ type: 1, o, g: easeOut((t - o.t0) / 1.6) });
+  for (const o of scene.breath) if (t >= o.t0) items.push({ type: 2, o, g: smooth(0, 1.2, t - o.t0) });
+  for (const it of items) {
+    const [x, y, z] = it.o.p;
+    it.x = x * cs + z * sn; it.y = y; it.z = -x * sn + z * cs;
+    if (it.type === 0) {                                         // ดอกแต่ละดอกโยกเบาๆ คนละจังหวะ
+      it.x += Math.sin(t * 0.8 + it.o.spin) * 0.012;
+      it.y += Math.cos(t * 0.65 + it.o.spin * 1.3) * 0.012;
+    }
+  }
+  items.sort((a, b) => a.z - b.z);
+
+  // ก้านดอก: งอกจากคอช่อขึ้นไปหาดอกแต่ละดอก แล้วดอกค่อยถูกวาดที่ปลายก้าน
+  octx.lineCap = 'round';
+  octx.lineWidth = 0.035;
+  for (const it of items) {
+    if (it.type !== 0 || it.z < -0.35) continue;
+    const g = smooth(it.o.t0 - 1.0, it.o.t0 + 0.4, t);        // ความยาวก้าน 0 -> 1
+    if (g <= 0) continue;
+    const bx = it.x * 0.08, by = NECK;                         // โคนก้านรวมกันที่คอช่อ
+    const qx = it.x * 0.55 + Math.sin(t * 0.9 + it.o.spin) * 0.05;   // จุดดัดให้ก้านโค้ง และไหวเบาๆ
+    const qy = (it.y + NECK) / 2 + 0.15;
+    octx.strokeStyle = col(STEM, 0.7 + 0.3 * clamp((it.z + 0.35) / 1.35, 0, 1));
+    octx.beginPath(); octx.moveTo(bx, by);
+    for (let k = 1; k <= 14; k++) {
+      const u = g * k / 14, v = 1 - u;
+      octx.lineTo(v * v * bx + 2 * v * u * qx + u * u * it.x, v * v * by + 2 * v * u * qy + u * u * it.y);
+    }
+    octx.stroke();
+  }
+  for (const it of items) {
+    if (it.z < -0.35) continue;                                  // อยู่หลังช่อ มองไม่เห็น
+    const sh = 0.7 + 0.3 * clamp((it.z + 0.35) / 1.35, 0, 1);    // ยิ่งอยู่หลังยิ่งมืด (ไม่มืดจนตัวอักษรบาง)
+    const sc = 1 + 0.12 * it.z;                                  // ยิ่งอยู่หน้ายิ่งใหญ่
+    const o = it.o;
+    if (it.type === 0) {
+      // วาดในวงกลมที่ค่อยๆ ขยายจากกลางดอก -> เหมือนปากกาเขียนออกมา ขนาดดอกจริงไม่เปลี่ยน
+      const r = o.r * sc;
+      if (it.op >= 1 && it.reveal >= 1) {                        // บานครบแล้ว: แปะรูปที่เก็บไว้
+        const sp = roseSprite(o, r, sh);
+        octx.drawImage(sp.cv, it.x - sp.w / 2, it.y - sp.h / 2, sp.w, sp.h);
+      } else {                                                   // ยังบานอยู่: วาดสดทีละกลีบ
+        octx.save();
+        octx.beginPath(); octx.arc(it.x, it.y, r * 1.25 * it.reveal + 0.001, 0, 6.2832); octx.clip();
+        drawRose(it.x, it.y, r, o.c, sh, o.spin, it.op);
+        octx.restore();
+      }
+    } else if (it.type === 1) {
+      drawLeaf(it.x, it.y, Math.atan2(it.y + 0.3, it.x / 1.3)
+               + Math.sin(t * 1.3 + o.len * 40) * 0.05 + Math.sin(t * 3.1 + o.len * 70) * 0.015,   // ใบไหวตามลมเบาๆ
+               o.len * it.g, o.c, sh);
+    } else {
+      octx.globalAlpha = it.g; octx.fillStyle = col([235, 230, 220], 0.85 * sh);
+      octx.beginPath(); octx.arc(it.x, it.y, o.r, 0, 6.2832); octx.fill(); octx.globalAlpha = 1;
+    }
+  }
+
+  // กระดาษหน้า: เลื่อนขึ้นมาห่อโคนช่อ
+  // กระดาษหน้า: ตามมาจากซ้ายไปขวาเหมือนกัน ขอบที่กำลังห่อเป็นเส้นสว่าง (รอยพับของกระดาษ)
+  const wrapFront = smooth(WRAP_START + 1, WRAP_START + 3.8, t);
+  if (wrapFront > 0) {
+    const edge = -1.6 + 3.2 * wrapFront;
+    leftOf(edge, drawFrontPaper);
+    if (wrapFront < 1) {
+      octx.save();
+      octx.beginPath();                                          // ให้เส้นพับอยู่แค่ในรูปกระดาษ
+      for (const f of FLAPS) { octx.moveTo(f.pts[0][0], f.pts[0][1]); for (const q of f.pts) octx.lineTo(q[0], q[1]); octx.closePath(); }
+      octx.clip();
+      octx.strokeStyle = 'rgb(245,232,218)'; octx.lineWidth = 0.06;
+      line(edge, -0.2, edge, NECK + 0.1);
+      octx.restore();
+    }
+  }
+
+  // ด้ามช่อพันริบบิ้นแดง: ค่อยๆ ยืดลงมาจากคอช่อ (มาหลังกระดาษหน้า ไม่โผล่มาโดดๆ ก่อนดอก)
+  const hGrow = easeOut((t - (WRAP_START + 3)) / 2.0);
+  if (hGrow > 0) {
+    const bottom = NECK + 0.62 * hGrow;                         // ด้ามริบบิ้นสั้นลง ให้เห็นก้านข้างล่าง
+    octx.fillStyle = 'rgb(120,20,38)';
+    poly([[-0.17, NECK], [0.17, NECK], [0.17 - 0.03 * hGrow, bottom], [-0.17 + 0.03 * hGrow, bottom]]);
+    octx.fillStyle = 'rgb(75,10,22)';                              // ลายพันเฉียง
+    for (let k = 0; k < 5; k++) {
+      const y0 = NECK + 0.08 + k * 0.16;
+      if (y0 + 0.1 > bottom) break;
+      poly([[-0.16, y0], [0.16, y0 + 0.07], [0.16, y0 + 0.1], [-0.16, y0 + 0.03]]);
+    }
+  }
+
+  // โบว์: ผูกเป็นอย่างสุดท้าย ขยายนุ่มๆ ไม่เด้ง
+  const gR = smooth(WRAP_START + 4, WRAP_START + 5.5, t);
+  if (gR > 0) {
+    octx.save(); octx.translate(0, NECK); octx.scale(1.3, 1.3);
+    octx.beginPath(); octx.rect(-0.45 * gR, -0.3, 0.9 * gR, 0.3 + 0.75 * gR); octx.clip();   // เผยจากกลางออกข้าง+ลงล่าง
+    const red = [190, 55, 75];
+    octx.fillStyle = col(red, 0.8);
+    // หางโบว์พริ้วตามลม: ยิ่งไกลจากปมยิ่งไหวมาก
+    const fl = (y, k) => (Math.sin(t * 2.3 + y * 3 + k) * 0.035 + Math.sin(t * 4.1 + k) * 0.01) * (y / 0.6);
+    poly([[-0.03, 0], [-0.3 + fl(0.55, 0), 0.55], [-0.2 + fl(0.5, 0), 0.5], [-0.15 + fl(0.6, 0), 0.6], [0, 0.05]]);
+    poly([[0.03, 0], [0.3 + fl(0.55, 2), 0.55], [0.2 + fl(0.5, 2), 0.5], [0.15 + fl(0.6, 2), 0.6], [0, 0.05]]);
+    for (const s of [-1, 1]) {
+      octx.fillStyle = col(red, 1);
+      octx.beginPath(); octx.ellipse(s * 0.22, -0.05, 0.23, 0.12, -s * 0.35, 0, 6.2832); octx.fill();
+      octx.fillStyle = col(red, 0.45);
+      octx.beginPath(); octx.ellipse(s * 0.21, -0.05, 0.12, 0.05, -s * 0.35, 0, 6.2832); octx.fill();
+    }
+    octx.fillStyle = col([215, 120, 125], 1);
+    octx.beginPath(); octx.arc(0, 0, 0.07, 0, 6.2832); octx.fill();
+    octx.restore();
+  }
+
+  // ป้ายห้อย: ทั้งชิ้น (เชือก กรอบ ตัวหนังสือ พู่) วาดเป็นตัวอักษรใน ascii.js — ที่นี่บอกแค่ว่าถึงขั้นไหนแล้ว
+  let tag = null;
+  // ลำดับ: โบว์ผูกเสร็จ (WRAP_START + 5.5) -> เชือกค่อยๆ ยื่นออกมา -> เชือกครบแล้วการ์ดค่อยโผล่
+  const gT = smooth(WRAP_START + 5.6, WRAP_START + 6.5, t);
+  if (gT > 0) tag = { string: gT, a: clamp((t - (WRAP_START + 6.5)) / 1.0, 0, 1) };
+
+  // กลีบร่วง
+  let falling = 0;
+  for (const p of scene.petals) {
+    const age = t - p.t0;
+    if (age < 0) continue;
+    const py = p.y + age * p.speed, px = p.x + Math.sin(age * 1.4 + p.sway) * 0.1;   // ร่วงช้าๆ โยกซ้ายขวา
+    if (py > 2.3) continue;
+    falling++;                                                    // นับเฉพาะกลีบที่ยังลอยอยู่
+    octx.fillStyle = col(p.c, 0.9);
+    octx.beginPath(); octx.ellipse(px, py, 0.05, 0.035, age * 2, 0, 6.2832); octx.fill();
+  }
+
+  // ย่อผืนละเอียดลงเหลือ 1 พิกเซลต่อ 1 ตัวอักษร (เฉลี่ยสีของจุดย่อยๆ ให้ขอบนุ่ม)
+  sctx.clearRect(0, 0, cols, rows);
+  sctx.imageSmoothingEnabled = true; sctx.imageSmoothingQuality = 'high';
+  sctx.drawImage(off, 0, 0, cols, rows);
+  const data = sctx.getImageData(0, 0, cols, rows).data;
+  return { data, open, falling, tag };
+}
+</script>
+<script>
+/* แปลงภาพสี -> ตัวอักษร ASCII แล้ววาดลงจอ (รวมเอฟเฟกต์ "กำลังเขียน" และการสลาย) */
+'use strict';
+
+/* =====================================================================
+   แปลงสี -> ตัวอักษร แล้ววาดลงจอจริง
+   dissolve = 0 คือปกติ, 0..1.1 คือกำลังสลาย (ช่องที่ thr < dissolve หายไปแล้ว)
+   ===================================================================== */
+// สุ่มแบบกำหนดได้จาก (ช่อง, จังหวะ) -> ได้ค่า 0..1 เดิมทุกครั้งที่ถามซ้ำ ไม่ต้องเก็บสถานะ
+function hash2(i, s) {
+  let x = (Math.imul(i, 374761393) + Math.imul(s, 668265263)) | 0;
+  x = Math.imul(x ^ (x >>> 13), 1274126177);
+  return ((x ^ (x >>> 16)) >>> 0) / 4294967296;
+}
+
+let smoothBuf = null, lastNow = 0;   // สีที่ผสมข้ามเฟรมแล้ว (ทำให้ตัวอักษรเปลี่ยนนุ่มๆ ไม่กระพริบ)
+
+// ---- ของที่ใช้ซ้ำเพื่อความเร็ว (วัดแล้ว: เดิมสร้างสตริงสี ~5,000 ตัว/เฟรม) ----
+const styleCache = new Map();                         // สตริงสีที่เคยสร้างแล้ว (ปัดสีให้ซ้ำกันได้)
+function rgbaStyle(r, g, b, a) {
+  const ai = Math.round(a * 20);                      // ความทึบ 21 ระดับ ตาแยกไม่ออก
+  const key = ((r >> 2) << 18) | ((g >> 2) << 12) | ((b >> 2) << 6) | ai;
+  let st = styleCache.get(key);
+  if (!st) {
+    if (styleCache.size > 20000) styleCache.clear();
+    st = `rgba(${r & ~3},${g & ~3},${b & ~3},${ai / 20})`;
+    styleCache.set(key, st);
+  }
+  return st;
+}
+const jobX = [], jobY = [], jobCh = [], jobSt = [];  // รายการตัวอักษรที่จะวาดในเฟรมนี้
+
+function drawAscii(frame, dissolve, now) {
+  // ผสมสีเฟรมนี้เข้ากับเฟรมก่อนๆ: ค่าใหม่ค่อยๆ ไหลเข้าแทนค่าเก่าภายในราว SMOOTH_TAU วินาที
+  if (!smoothBuf || smoothBuf.length !== frame.data.length || now < lastNow) {
+    smoothBuf = Float32Array.from(frame.data);
+  } else {
+    const k = 1 - Math.exp(-(now - lastNow) / SMOOTH_TAU);
+    const src = frame.data;
+    for (let i = 0; i < src.length; i++) smoothBuf[i] += (src[i] - smoothBuf[i]) * k;
+  }
+  lastNow = now;
+  const d = smoothBuf;
+  let count = 0;
+
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const idx = j * cols + i, o = idx * 4, a = d[o + 3];
+      if (a < 10) continue;
+      const x = gx + i * cellW, y = gy + j * cellH;
+
+      if (dissolve > 0) {
+        const th = thr[idx];
+        if (th < dissolve) continue;                       // หายไปแล้ว
+        if (th < dissolve + 0.1) {                         // กำลังจะหาย -> กลายเป็นโค้ดสีเขียว/ฟ้า
+          const step = (now * 6) | 0;                      // เปลี่ยนตัวอักษร 6 ครั้ง/วินาที ไม่ใช่ทุกเฟรม
+          jobX[count] = x; jobY[count] = y;
+          jobCh[count] = GLITCH[(idx * 7 + step) % GLITCH.length];
+          jobSt[count] = (idx + step) % 2 ? '#5fc796' : '#62a9cc';
+          count++; continue;
+        }
+      }
+
+      const r = d[o] | 0, g = d[o + 1] | 0, b = d[o + 2] | 0;
+      const mx = Math.max(r, g, b);
+      if (mx < 25) continue;                               // ดำสนิท (ขอบกลีบ/วงแยกดอก) -> เว้นว่าง ให้เห็นเป็นกลีบๆ
+      // ความหนาตัวอักษร = ความแรงของสี (ช่องสีที่สว่างที่สุด) ไม่ใช่ความสว่างรวม
+      // ไม่งั้นกุหลาบสีไวน์/เบอร์กันดีที่มืดแต่สีแน่น จะได้ตัวบางๆ - = จนดูไม่ออกว่าเป็นดอก
+      const dens = Math.min(1, (mx - 25) / 150);
+      // ตัวรหัสวิ้งๆ เปลี่ยนไปเรื่อยๆ: แต่ละช่องสุ่มเปลี่ยนเป็นตัวข้างเคียง (±2 ระดับ ความหนาใกล้เดิม รูปดอกไม่เสีย)
+      // ด้วยจังหวะของตัวเอง 2–5.6 ครั้ง/วินาที -> ไม่กระพริบพร้อมกันทั้งจอ
+      const tick = Math.floor(now * (2 + (idx % 7) * 0.6) + (idx % 13) * 0.37);
+      const base = Math.min(RAMP.length - 1, (dens * (RAMP.length - 1)) | 0);
+      const kk = Math.max(0, Math.min(RAMP.length - 1, base + Math.round((hash2(idx, tick) - 0.5) * 4.4)));
+      let ch = RAMP[kk];
+
+      // "กำลังเขียน": ช่องที่เพิ่งมีตัวอักษรครั้งแรก เริ่มจากจุดหมึกจางๆ แล้วค่อยๆ ชัดเป็นตัวจริง
+      if (seen[idx] < 0) seen[idx] = now;
+      const ink = smooth(0, WRITE_TIME, now - seen[idx]);
+      if (ink < 0.35) ch = ink < 0.15 ? '.' : ':';
+      const fade = (0.15 + 0.85 * ink) * (0.8 + 0.2 * hash2(idx, tick + 977));   // ความสว่างวิ้งเบาๆ ด้วย
+
+      // สีจริงของจุดนั้น เร่งให้สดขึ้น
+      const boost = 1.3;
+      const R8 = Math.min(255, r * boost) | 0, G8 = Math.min(255, g * boost) | 0, B8 = Math.min(255, b * boost) | 0;
+      // พื้นจางๆ สีเดียวกันหลังตัวอักษร -> ดอกมีเนื้อสี มองออกเป็นรูปดอก (ขอบกลีบยังดำอยู่)
+      jobX[count] = x; jobY[count] = y; jobCh[count] = ch;
+      jobSt[count] = rgbaStyle(R8, G8, B8, fade * a / 255);
+      count++;
+    }
+  }
+  // วาดเฉพาะตัวอักษรบนพื้นดำ (ไม่มีสี่เหลี่ยมสีรองพื้น — ดูเป็น ASCII จริงๆ แบบในคลิปต้นฉบับ)
+  ctx.font = asciiFont; ctx.textBaseline = 'top';
+  let last = '';
+  for (let n = 0; n < count; n++) {
+    if (jobSt[n] !== last) { ctx.fillStyle = jobSt[n]; last = jobSt[n]; }
+    ctx.fillText(jobCh[n], jobX[n], jobY[n]);
+  }
+  if (frame.tag) drawTag(frame.tag, dissolve, now);
+  return count;
+}
+
+// ป้ายห้อยแบบ ASCII art: เชือกจากปมโบว์ -> กรอบ .-. | | '-' มีตัวหนังสือแนวตั้งข้างใน -> พู่
+//        \
+//         \
+//         .-.
+//         |i|
+//         | |
+//         |l|  ...
+//         '-'
+//          |
+//          :
+// ลมพัด: รวมคลื่นช้า + เร็ว + สั่นเล็กๆ ให้ดูเป็นลมจริง ไม่ใช่ลูกตุ้มเครื่องจักร (คืนค่าเป็นมุม เรเดียน)
+function wind(t) {
+  return 0.05 * Math.sin(t * 1.1) + 0.025 * Math.sin(t * 2.7 + 1.3) + 0.01 * Math.sin(t * 5.3);   // เบาๆ ไม่แย่งความเด่นจากช่อ
+}
+
+function drawTag(tag, dissolve, now) {
+  const kc = Math.floor(B.cx), kr = Math.floor((B.cy + (NECK + 0.05) * B.R) * ASP);   // ปมโบว์
+  const n = 6;                                               // ความยาวเชือก (ช่อง)
+  // จุดแขวน = ขอบขวาของปมโบว์ เป็นพิกเซลจริง ไม่ต้องตรงช่องตาราง -> ป้ายแกว่งได้นุ่ม ไม่กระโดดทีละช่อง
+  const px = gx + (kc + 2.5) * cellW, py = gy + (kr + 0.5) * cellH;
+  const a1 = wind(now);                                      // มุมเชือก
+  const a2 = wind(now - 0.3) * 1.3;                          // ป้ายแกว่งตามหลังเชือก และกว้างกว่านิดหน่อย
+  const rot = (ox, oy, a) => [ox * Math.cos(a) - oy * Math.sin(a), ox * Math.sin(a) + oy * Math.cos(a)];
+
+  ctx.font = asciiFont; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  // วาด 1 ตัวอักษรที่จุด (wx, wy) เอียงตามมุม a — ถ้าช่องตารางตรงนั้นสลายไปแล้วก็ไม่วาด
+  const glyph = (wx, wy, a, ch, st, bg) => {
+    const c = Math.floor((wx - gx) / cellW), r = Math.floor((wy - gy) / cellH);
+    if (c < 0 || c >= cols || r < 0 || r >= rows) return;
+    if (dissolve > 0 && thr[r * cols + c] < dissolve) return;
+    ctx.save(); ctx.translate(wx, wy); ctx.rotate(a);
+    if (bg) { ctx.fillStyle = '#000'; ctx.fillRect(-cellW / 2, -cellH / 2, cellW + 0.5, cellH + 0.5); }   // ลบของข้างใต้
+    if (ch !== ' ') { ctx.fillStyle = st; ctx.fillText(ch, 0, 0); }
+    ctx.restore();
+  };
+
+  // เชือก: \ เฉียงลงขวา ทั้งเส้นเอียงตามลม
+  const strSt = `rgba(215,200,185,${(0.9 * Math.max(tag.a, 0.6)).toFixed(2)})`;
+  const shown = Math.ceil(n * tag.string);
+  let ex = px, ey = py;
+  for (let s = 1; s <= n; s++) {
+    const [ox, oy] = rot(s * cellW, s * cellH, a1);
+    if (s <= shown) glyph(px + ox, py + oy, a1, '\\', strSt, false);
+    if (s === n) { ex = px + ox; ey = py + oy; }               // ปลายเชือก = จุดแขวนป้าย
+  }
+
+  if (tag.a > 0) {
+    //  .-.        <- แถว 0
+    //  |i|        <- แถว 1.. ตัวหนังสือแนวตั้ง
+    //  '-'
+    //   |  :      <- พู่
+    const frame = 'rgba(205,140,152,1)', ink = 'rgba(245,235,225,1)', tassel = 'rgba(170,60,80,1)';
+    const totalRows = TAG_TEXT.length + 4;                       // กรอบบน + ข้อความ + กรอบล่าง + พู่ 2 แถว
+    const showRows = Math.ceil(totalRows * tag.a);               // การ์ดค่อยๆ ปรากฏจากบนลงล่าง เหมือนถูกเขียน
+    const cell = (col, row, ch, st, bg) => {
+      if (row >= showRows) return;
+      const [ox, oy] = rot(cellW + col * cellW, (row + 1) * cellH, a2);
+      glyph(ex + ox, ey + oy, a2, ch, st, bg);
+    };
+    cell(-1, 0, '.', frame, true); cell(0, 0, '-', frame, true); cell(1, 0, '.', frame, true);
+    for (let k = 0; k < TAG_TEXT.length; k++) {
+      cell(-1, 1 + k, '|', frame, true); cell(0, 1 + k, TAG_TEXT[k], ink, true); cell(1, 1 + k, '|', frame, true);
+    }
+    const rb = 1 + TAG_TEXT.length;
+    cell(-1, rb, "'", frame, true); cell(0, rb, '-', frame, true); cell(1, rb, "'", frame, true);
+    cell(0, rb + 1, '|', tassel, false); cell(0, rb + 2, ':', tassel, false);
+  }
+  ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+}
+</script>
+<script>
+/* หัวใจจากคำว่า "ฉันรักเธอ": จัดคำลงรูปหัวใจ พิมพ์ทีละตัว และระลอกน้ำ */
+'use strict';
+
+/* =====================================================================
+   หัวใจจากคำว่า "ฉันรักเธอ" หลายภาษา
+   สมการหัวใจ: (x² + y² − 1)³ − x²·y³ ≤ 0  คือจุดที่อยู่ข้างใน
+   ===================================================================== */
+function heartInside(X, Y) { const a = X * X + Y * Y - 1; return a * a * a - X * X * Y * Y * Y <= 0; }
+
+const HEART_FONT = '"Segoe UI", "Leelawadee UI", "Nirmala UI", "Ebrima", "Khmer UI", "Myanmar Text", "Sylfaen", Tahoma, sans-serif';
+
+// วางคำลงในหัวใจที่ขนาดตัวอักษร fs — แต่ละคำใช้ได้ครั้งเดียว คืนค่าคำที่วางได้ + จำนวนคำที่ยังเหลือ
+function placeWords(fs, list, ins, top, bot, left, right) {
+  const rowH = fs * 1.75, gap = fs * 0.9, half = fs * 0.42;          // เว้นที่ให้หายใจ ไม่อัดแน่น
+  const rest = list.slice();
+  const words = [];
+  for (let y = top + rowH * 0.6; y < bot && rest.length; y += rowH) {
+    // หาช่วง [ซ้าย, ขวา] ที่อยู่ในหัวใจของแถวนี้ (แถวบนๆ มี 2 ช่วง = 2 พูหัวใจ)
+    const segs = [];
+    let start = null;
+    for (let x = left; x <= right + 1; x += 1) {
+      const inside = x <= right && ins(x, y);
+      if (inside && start === null) start = x;
+      if (!inside && start !== null) { segs.push([start, x - 1]); start = null; }
+    }
+    for (const [xl, xr] of segs) {
+      const seg = [];
+      let x = xl;
+      while (x < xr && rest.length) {
+        let placed = false;
+        for (let tries = 0; tries < Math.min(8, rest.length) && !placed; tries++) {  // ลองคำถัดๆ ไป เผื่อคำสั้นใส่ช่องแคบได้
+          const text = rest[tries];
+          const size = text === "I love you" || text === "ฉันรักเธอ" ? fs * 1.15 : fs;
+          const font = `700 ${size.toFixed(1)}px ${HEART_FONT}`;
+          ctx.font = font;
+          const w = ctx.measureText(text).width;
+          if (x + w <= xr && ins(x, y - half) && ins(x, y + half) && ins(x + w, y - half) && ins(x + w, y + half)) {
+            seg.push({ text, x, y, w, font });
+            rest.splice(tries, 1);                                    // ใช้แล้วตัดทิ้ง -> ไม่ซ้ำ
+            x += w + gap; placed = true;
+          }
+        }
+        if (!placed) x += fs * 0.35;
+      }
+      if (!seg.length) continue;
+      // เลื่อนทั้งช่วงไปตรงกลาง -> ช่องว่างซ้ายขวาเท่ากัน ขอบหัวใจคมทั้งสองข้าง
+      const last = seg[seg.length - 1];
+      const shift = (xr - (last.x + last.w) - (seg[0].x - xl)) / 2;
+      seg.forEach((w, i) => { w.x += shift; w.rowEnd = i === 0 || i === seg.length - 1; });
+      words.push(...seg);
+    }
+  }
+  return { words, left: rest.length };
+}
+
+function layoutHeart() {
+  const k = Math.min(art.w * 0.94 / 2.28, art.h * 0.88 / 2.24);   // พิกเซลต่อ 1 หน่วยสมการ
+  const ky = W < 600 ? Math.min(k * 1.6, art.h * 0.86 / 2.24) : k;   // celular: corazon estirado hacia abajo
+  heart.k = k; heart.cx = art.x + art.w / 2; heart.cy = art.y + art.h / 2;
+  const rnd = seeded(11);
+  const toN = (x, y) => [(x - heart.cx) / k, -(y - heart.cy) / ky + 0.118];
+  const ins = (x, y) => { const [X, Y] = toN(x, y); return heartInside(X, Y); };
+  const list = shuffle(LOVE, rnd);
+  const top = heart.cy - (1.236 - 0.118) * ky, bot = heart.cy + (1 + 0.118) * ky;
+  const left = heart.cx - 1.14 * k, right = heart.cx + 1.14 * k;
+
+  // หาขนาดตัวอักษรใหญ่ที่สุดที่ยังใส่ครบทุกคำ -> หัวใจเต็มพอดี และไม่มีคำซ้ำ
+  const fitFs = lst => {
+    let lo = 4, hi = Math.max(8, k * 2.28 / 14);
+    for (let i = 0; i < 14; i++) {
+      const mid = (lo + hi) / 2;
+      if (placeWords(mid, lst, ins, top, bot, left, right).left > 0) hi = mid; else lo = mid;
+    }
+    return lo;
+  };
+  // เลือก n คำแรกจากรายการที่สลับแล้ว แต่ "I love you" กับ "ฉันรักเธอ" ต้องอยู่เสมอ
+  const KEEP = ["I love you", "ฉันรักเธอ"];
+  const pick = n => {
+    const chosen = new Set([...KEEP, ...list.filter(w => !KEEP.includes(w)).slice(0, n - KEEP.length)]);
+    return list.filter(w => chosen.has(w));
+  };
+  let use = list, fs = fitFs(list);
+  if (fs < MIN_FS) {
+    // จอเล็ก (มือถือ): ลดจำนวนภาษาลงจนตัวอักษรไม่เล็กกว่า MIN_FS — ยังไม่ซ้ำกันเหมือนเดิม
+    let lo = 12, hi = list.length;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fitFs(pick(mid)) >= MIN_FS) lo = mid; else hi = mid; }
+    use = pick(lo); fs = fitFs(use);
+  }
+  heart.fs = fs;
+  const rowH = fs * 1.75;
+  const words = placeWords(fs, use, ins, top, bot, left, right).words;
+
+  // แยกคำที่อยู่ "ขอบ" ออกมาวาดก่อน เรียงตามเข็มนาฬิกาจากรอยเว้าด้านบน
+  const edge = [], inner = [];
+  for (const w of words) {
+    const mx = w.x + w.w / 2;
+    const isEdge = w.rowEnd || !ins(mx, w.y - rowH) || !ins(mx, w.y + rowH);
+    const [X, Y] = toN(mx, w.y);
+    w.ang = (Math.atan2(X, Y - 0.25) + Math.PI * 2) % (Math.PI * 2);  // 0 = ด้านบน, หมุนตามเข็ม
+    const hue = (345 + rnd() * 13) % 360;                      // แดงกุหลาบนุ่มๆ ไม่ใช่แดงนีออน
+    w.color = rnd() < 0.08 ? `hsl(30,45%,74%)`                 // แซมสีแชมเปญทองบางคำ
+                           : `hsl(${hue.toFixed(0)},${(62 + rnd() * 12).toFixed(0)}%,${(48 + rnd() * 12).toFixed(0)}%)`;
+    (isEdge ? edge : inner).push(w);
+  }
+  edge.sort((a, b) => a.ang - b.ang);
+  const innerMixed = shuffle(inner, rnd);
+  edge.forEach((w, i) => { w.t0 = i / edge.length * HEART_EDGE; });
+  innerMixed.forEach((w, i) => { w.t0 = HEART_EDGE + i / innerMixed.length * HEART_FILL; });
+  heart.words = edge.concat(innerMixed);
+}
+// วาดหัวใจตอนกำลังเขียน: แต่ละคำถูกพิมพ์ทีละตัวอักษร ใช้เวลา TYPE_TIME วินาที (ตั้งใน config.js)
+function drawHeartWords(ht) {
+  ctx.textBaseline = 'middle';
+  let shown = 0;
+  for (const w of heart.words) {
+    const age = ht - w.t0;
+    if (age < 0) continue;
+    shown++;
+    ctx.font = w.font;
+    // ตัดตามตัวอักษรที่ตาเห็น (สระ/วรรณยุกต์ไทย ฮินดี เขมร ไม่แยกจากพยัญชนะตอนพิมพ์)
+    if (!w.chars) w.chars = graphemes(w.text);
+    const n = Math.floor(w.chars.length * smooth(0, TYPE_TIME, age));
+    ctx.fillStyle = w.color;
+    if (n < w.chars.length) {
+      const typed = w.chars.slice(0, n).join('');
+      ctx.globalAlpha = 0.75;
+      ctx.fillText(typed, w.x, w.y);
+      // ตัวที่กำลังพิมพ์: อักษรจางๆ สีอ่อน ตรงตำแหน่งถัดไป
+      ctx.globalAlpha = 0.45;
+      ctx.fillStyle = '#e8c4c8';
+      ctx.fillText(GLITCH[(age * 14 | 0) % GLITCH.length], w.x + ctx.measureText(typed).width, w.y);
+    } else {
+      ctx.globalAlpha = 0.75 + 0.25 * smooth(TYPE_TIME, TYPE_TIME + 0.6, age);  // พิมพ์ครบแล้วค่อยๆ เต็มสี
+      ctx.fillText(w.text, w.x, w.y);
+    }
+  }
+  ctx.globalAlpha = 1;
+  return shown;
+}
+const segmenter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+function graphemes(s) {
+  return segmenter ? Array.from(segmenter.segment(s), g => g.segment) : Array.from(s);
+}
+
+// ระลอกน้ำ: ทุก DROP_EVERY วินาที มี "หยดน้ำ" ตกลงกลางหัวใจ คลื่นค่อยๆ วิ่งออกไปรอบๆ
+// คำที่คลื่นวิ่งผ่านจะถูกดันออกนิดหนึ่ง ขยายขึ้นเล็กน้อย และเรืองแสงขึ้น แล้วกลับที่เดิม
+function drawHeartRipple(tt) {
+  const speed = heart.k * 0.5;                       // ความเร็วคลื่น (พิกเซล/วินาที) — ช้าๆ
+  const width = heart.k * 0.2;                       // ความกว้างของสันคลื่น
+  const ramp = smooth(0, 6, tt);                     // หยดแรกๆ เบา แล้วค่อยๆ แรงขึ้น
+  const drops = [];                                  // อายุของหยดที่ยังมีผลอยู่ (ล่าสุด 3 หยด)
+  for (let n = Math.floor((tt - 0.6) / DROP_EVERY); n >= 0 && drops.length < 3; n--) drops.push(tt - 0.6 - n * DROP_EVERY);
+
+  // วงน้ำจางๆ 3 วงตามกัน
+  ctx.lineWidth = 1.2;
+  for (const age of drops) {
+    for (const lag of [0, 0.4, 0.8]) {
+      const a2 = age - lag;
+      if (a2 <= 0) continue;
+      const alpha = 0.2 * Math.exp(-a2 / 1.8) * ramp * (1 - lag * 0.6);
+      if (alpha < 0.004) continue;
+      const R = a2 * speed;
+      ctx.strokeStyle = `rgba(225,150,165,${alpha.toFixed(3)})`;
+      ctx.beginPath(); ctx.ellipse(heart.cx, heart.cy, R, R * 0.9, 0, 0, 6.2832); ctx.stroke();
+    }
+  }
+
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(190,40,70,0.55)';
+  const glowIn = smooth(0, 1.5, tt);
+  for (const w of heart.words) {
+    const mx = w.x + w.w / 2, dx = mx - heart.cx, dy = w.y - heart.cy;
+    const d = Math.hypot(dx, dy) || 1;
+    let wave = 0;
+    for (const age of drops) {
+      if (age <= 0) continue;
+      wave += Math.exp(-(((d - age * speed) / width) ** 2)) * Math.exp(-age / 2.6);
+    }
+    wave *= ramp;
+    const push = wave * heart.fs * 0.55, s = 1 + 0.07 * wave;
+    ctx.save();
+    ctx.translate(mx + dx / d * push, w.y + dy / d * push);
+    ctx.scale(s, s);
+    ctx.font = w.font; ctx.fillStyle = w.color;
+    ctx.shadowBlur = heart.fs * (0.5 + 0.9 * wave) * glowIn;
+    ctx.fillText(w.text, -w.w / 2, 0);
+    ctx.restore();
+  }
+  ctx.shadowBlur = 0;
+}
+</script>
+<script>
+/* แผงโค้ดสีๆ: ระบายสีตามชนิดคำ (syntax highlight) และพิมพ์ทีละตัว */
+'use strict';
+
+/* =====================================================================
+   แผงโค้ด: พิมพ์ทีละตัว + ระบายสีตามชนิดคำ
+   ===================================================================== */
+const KW = new Set('def return for in if else elif import from as while lambda None True False and or not with class yield break continue pass'.split(' '));
+const BI = new Set('range len int min max abs enumerate print sum zip sorted list tuple'.split(' '));
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function hl(s) {
+  const re = /(#.*$)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_]\w*)|(\*\*|[=+\-*/%<>!]=?)|([()\[\]{}])|([\s\S])/g;
+  let out = '', m;
+  while ((m = re.exec(s))) {
+    const tok = esc(m[0]);
+    if (m[1]) out += `<span class="c">${tok}</span>`;
+    else if (m[2]) out += `<span class="s">${tok}</span>`;
+    else if (m[3]) out += `<span class="n">${tok}</span>`;
+    else if (m[4]) {
+      if (KW.has(m[4])) out += `<span class="k">${tok}</span>`;
+      else if (BI.has(m[4])) out += `<span class="b">${tok}</span>`;
+      else if (s[re.lastIndex] === '(') out += `<span class="f">${tok}</span>`;
+      else out += tok;
+    }
+    else if (m[5]) out += `<span class="o">${tok}</span>`;
+    else if (m[6]) out += `<span class="p">${tok}</span>`;
+    else out += tok;
+  }
+  return out;
+}
+
+const code = { src: '', pos: 0, cps: 100, acc: 0, lineNo: 0, cur: null, text: '' };
+function codeNewLine() {
+  if (code.cur) {
+    code.cur.querySelector('.t').innerHTML = hl(code.text);
+    const c = code.cur.querySelector('.cur'); if (c) c.remove();
+  }
+  const d = document.createElement('div');
+  code.lineNo++;
+  d.innerHTML = `<span class="ln">${code.lineNo}</span><span class="t"></span><span class="cur"></span>`;
+  linesEl.appendChild(d);
+  code.cur = d; code.text = '';
+  while (linesEl.children.length > 160) linesEl.removeChild(linesEl.firstChild);
+}
+function codeStart(src, seconds, fileName) {
+  code.src = src; code.pos = 0; code.acc = 0; code.cps = src.length / seconds;
+  document.getElementById('file').textContent = fileName;
+  codeNewLine();
+}
+function codeTick(dt) {
+  if (code.pos >= code.src.length) return;
+  code.acc += dt * code.cps;
+  let n = code.acc | 0;
+  if (!n) return;
+  code.acc -= n;
+  while (n > 0 && code.pos < code.src.length) {
+    const ch = code.src[code.pos++];
+    if (ch === '\n') {
+      codeNewLine();
+      while (code.src[code.pos] === ' ') code.text += code.src[code.pos++];  // ย่อหน้าพิมพ์ทีเดียว
+    } else code.text += ch;
+    n--;
+  }
+  code.cur.querySelector('.t').innerHTML = hl(code.text);
+  linesEl.scrollTop = linesEl.scrollHeight;
+}
+</script>
+<script>
+/* ลูปหลัก: เดินตามไทม์ไลน์ ช่อดอกไม้ -> ค้าง -> สลาย -> หัวใจ */
+'use strict';
+
+/* =====================================================================
+   ลูปหลัก
+   ===================================================================== */
+let tStart, last, phase, fpsAvg = 30;
+
+function reset() {
+  tStart = performance.now(); last = tStart; phase = 0;
+  seen.fill(-1);
+  smoothBuf = null;
+  linesEl.innerHTML = ''; code.lineNo = 0; code.cur = null;
+  codeStart(BOUQUET_SRC, HOLD_END - 0.3, 'flower_bouquet.py');
+}
+
+function status(lines, tText) {
+  ctx.font = '11px Consolas, monospace'; ctx.textBaseline = 'top';
+  ctx.fillStyle = '#5c6370';
+  const lh = 15, y0 = art.y + art.h - 14 - lh * lines.length;
+  lines.forEach((s, i) => ctx.fillText(s, art.x + 14, y0 + i * lh));
+  ctx.fillStyle = '#e06c75';
+  ctx.textAlign = 'right'; ctx.fillText(tText, art.x + art.w - 14, art.y + 12); ctx.textAlign = 'left';
+}
+
+function frame(now) {
+  const t = (now - tStart) / 1000;
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (dt > 0) fpsAvg = fpsAvg * 0.95 + (1 / dt) * 0.05;
+  // ปรับคุณภาพอัตโนมัติ: เครื่องที่ช้า (fps < 45) จะวาดละเอียดน้อยลง ภาพยังลื่นแทนที่จะกระตุก
+  if (ssNow > 1 && t > 3 && t < BUILD_END && fpsAvg < 45) {
+    ssNow = 1; off.width = cols; off.height = rows;
+  }
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  drawStars(t);
+
+  if (t < BUILD_END) {                                     // ช่วงที่ 1: ช่อดอกไม้ประกอบตัว
+    const f = renderBouquet(t);
+    const n = drawAscii(f, 0, t);
+    status([`flowers open ${f.open}/${scene.flowers.length}    petals falling ${f.falling}`,
+            `letters ${n.toLocaleString()}`], `t ${t.toFixed(2)}`);
+  } else if (t < DIS_END) {                                // ช่วงที่ 2-3: ค้าง 3 วิ แล้วสลาย
+    const f = renderBouquet(t);                            // ยังวาดสด เพื่อให้ช่อขยับเบาๆ ระหว่างค้าง
+    const p = t < HOLD_END ? 0 : (t - HOLD_END) / DISSOLVE * 1.1;
+    const n = drawAscii(f, p, t);
+    status(t < HOLD_END
+      ? [`flowers open ${f.open}/${scene.flowers.length}    hold ${(HOLD_END - t).toFixed(1)}s`, `letters ${n.toLocaleString()}`]
+      : [`dissolving ${Math.min(100, p / 1.1 * 100).toFixed(0)}%`, `letters ${n.toLocaleString()}`],
+      `t ${t.toFixed(2)}`);
+  } else if (t >= HEART_START) {                           // ช่วงที่ 4: หัวใจ
+    const ht = t - HEART_START;
+    let shown = heart.words.length;
+    if (t < HEART_DONE) {
+      shown = drawHeartWords(ht);
+    } else {
+      drawHeartRipple(t - HEART_DONE);
+      // dedicatoria en el centro del corazon
+      ctx.save();
+      ctx.globalAlpha = smooth(0, 1.5, t - HEART_DONE);
+      ctx.font = `bold ${Math.min(46, art.w / 11)}px Georgia, serif`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round'; ctx.lineWidth = 12; ctx.strokeStyle = '#000';
+      ctx.strokeText('Ti amo', heart.cx, heart.cy);
+      ctx.fillStyle = '#fff'; ctx.fillText('Ti amo', heart.cx, heart.cy);
+      ctx.restore();
+    }
+    status([`words ${shown}/${heart.words.length}    languages ${heart.words.length}`,
+            t < HEART_DONE ? 'drawing heart...' : 'ripple ♥'], `t ${t.toFixed(2)}`);
+  }
+
+  if (phase === 0 && t >= HOLD_END) {                      // เปลี่ยนโค้ดเป็น heart.py ตอนเริ่มสลาย
+    phase = 1;
+    codeStart(HEART_SRC, HEART_DONE - HOLD_END, 'heart.py');
+  }
+  codeTick(dt);
+  document.getElementById('fps').textContent = Math.round(fpsAvg);
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', resize);
+addEventListener('dblclick', reset);                       // ดับเบิลคลิก = เล่นใหม่ (ไม่มีปุ่มบนจอ)
+resize();
+reset();
+requestAnimationFrame(frame);
+</script>
+<div style="position:fixed;right:6px;bottom:3px;font:10px sans-serif;color:#667">Idea: @dwcminh.ascii y @buildmeri &middot; código: boss2912</div>
+</body>
+</html>
